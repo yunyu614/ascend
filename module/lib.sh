@@ -1,0 +1,91 @@
+#!/system/bin/sh
+# Shared helpers for the ascend module. Sourced, not executed.
+# Caller must set MODDIR (module directory) before sourcing.
+
+LOG=${DSH_ROOT_LOG:-/data/local/tmp/ascend.log}
+CLIENT=usr/local/bin/ascend
+BINS="dshsh ascend-fw.dex"
+
+log() {
+  echo "[$(date '+%m-%d %H:%M:%S')] $*" >> "$LOG"
+  n=$(wc -l < "$LOG" 2>/dev/null)
+  if [ -n "$n" ] && [ "$n" -gt 400 ]; then
+    tail -n 200 "$LOG" > "$LOG.tmp" 2>/dev/null && mv "$LOG.tmp" "$LOG"
+  fi
+}
+
+find_rootfs() {
+  if [ -n "${DSH_ROOT_ROOTFS:-}" ]; then echo "$DSH_ROOT_ROOTFS"; return; fi
+  if [ -f "$MODDIR/config.sh" ]; then . "$MODDIR/config.sh" 2>/dev/null; fi
+  if [ -n "${APP_PACKAGE:-}" ]; then
+    for base in /data/user/0 /data/data; do
+      d="$base/$APP_PACKAGE/files/runtime/rootfs"
+      if [ -d "$d" ]; then echo "$d"; return; fi
+    done
+  fi
+  # 没配包名就自动探测第一个带 rootfs 的容器应用
+  for d in /data/user/0/*/files/runtime/rootfs; do
+    if [ -d "$d" ]; then echo "$d"; return; fi
+  done
+}
+
+find_token() {
+  if [ -n "${DSH_TOKEN_FILE:-}" ]; then echo "$DSH_TOKEN_FILE"; return; fi
+  if [ -f "$MODDIR/config.sh" ]; then . "$MODDIR/config.sh" 2>/dev/null; fi
+  if [ -n "${APP_PACKAGE:-}" ]; then
+    for base in /data/user/0 /data/data; do
+      f="$base/$APP_PACKAGE/files/runtime/rootfs/root/.ascend/token"
+      if [ -s "$f" ]; then echo "$f"; return; fi
+    done
+  fi
+  for f in /data/user/0/*/files/runtime/rootfs/root/.ascend/token; do
+    if [ -s "$f" ]; then echo "$f"; return; fi
+  done
+}
+
+same() {
+  a=$(md5sum "$1" 2>/dev/null | cut -d' ' -f1)
+  b=$(md5sum "$2" 2>/dev/null | cut -d' ' -f1)
+  [ -n "$a" ] && [ "$a" = "$b" ]
+}
+
+# Root-side helpers (SELinux switcher + framework bridge) live in /data/local/tmp
+# so the connection handler can exec them without touching the module path.
+ensure_bins() {
+  ok=0
+  for f in $BINS; do
+    src="$MODDIR/bin/$f"
+    dst="/data/local/tmp/$f"
+    [ -s "$src" ] || { log "missing $src"; ok=1; continue; }
+    if [ ! -s "$dst" ] || ! same "$src" "$dst"; then
+      if cp -f "$src" "$dst" 2>>"$LOG"; then
+        chmod 755 "$dst" 2>>"$LOG"
+        log "installed $dst"
+      else
+        log "install FAILED $dst"
+        ok=1
+      fi
+    fi
+  done
+  return $ok
+}
+
+# Copy the container-side client when it is missing or not the module's version.
+ensure_client() {
+  ROOTFS=$(find_rootfs)
+  if [ -z "$ROOTFS" ]; then
+    log "container rootfs not found; client not checked"
+    return 1
+  fi
+  T="$ROOTFS/$CLIENT"
+  if [ ! -s "$T" ] || ! same "$T" "$MODDIR/ascend"; then
+    mkdir -p "$ROOTFS/usr/local/bin" 2>/dev/null
+    if cp "$MODDIR/ascend" "$T" 2>/dev/null && chmod 755 "$T" 2>/dev/null; then
+      log "client installed ($T)"
+      return 0
+    fi
+    log "client install FAILED ($T)"
+    return 1
+  fi
+  return 0
+}

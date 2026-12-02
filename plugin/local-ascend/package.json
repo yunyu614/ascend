@@ -1,0 +1,30 @@
+{
+  "name": "local-ascend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } },
+  "engines": { "dsh": ">=0.2.1-rc.2 <0.3.0-0" },
+  "dshGo": {
+    "v": 1,
+    "title": { "zh": "Ascend", "en": "Ascend" },
+    "icon": "terminal",
+    "contributes": {
+      "composer.actions": [
+        { "id": "copydiag", "label": { "zh": "复制诊断", "en": "Copy diag" }, "icon": "copy" }
+      ],
+      "composer.strip": [
+        { "id": "link", "icon": "terminal", "panel": "root" }
+      ],
+      "composer.tools": [
+        { "id": "doctor", "label": { "zh": "体检", "en": "Check" }, "icon": "wrench" },
+        { "id": "openlog", "label": { "zh": "日志", "en": "Log" }, "icon": "document" }
+      ],
+      "panels": [
+        { "id": "root", "title": { "zh": "Ascend 通道", "en": "Ascend" }, "icon": "terminal", "placement": ["features", "session.tab"] },
+        { "id": "log", "title": { "zh": "桥日志", "en": "Bridge log" }, "icon": "document", "placement": ["features"] }
+      ]
+    }
+  }
+}

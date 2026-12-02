@@ -1,0 +1,32 @@
+#!/sbin/sh
+# 最小安装器：KernelSU / Magisk 都会把模块 zip 解到 $MODPATH 后执行本脚本。
+umask 022
+OUTFD=$2
+ZIPFILE=$3
+
+ui_print() { echo "$1"; }
+
+if [ -z "${MODPATH:-}" ]; then
+  MODPATH=$(cd "$(dirname "$0")/../../../.." 2>/dev/null && pwd)
+fi
+if [ ! -f "$MODPATH/module.prop" ]; then
+  ui_print "! 找不到 module.prop，安装器环境不支持"
+  exit 1
+fi
+
+. "$MODPATH/module.prop"
+TARGET=/data/adb/modules/$id
+
+ui_print "- 安装 $name $version"
+rm -rf "$TARGET"
+mkdir -p "$TARGET"
+cp -af "$MODPATH/." "$TARGET/" 2>/dev/null
+rm -rf "$TARGET/META-INF"
+
+chmod 755 "$TARGET"/*.sh 2>/dev/null
+[ -f "$TARGET/ascend" ] && chmod 755 "$TARGET/ascend"
+[ -f "$TARGET/bin/ascend-fw.dex" ] && chmod 644 "$TARGET/bin/ascend-fw.dex"
+[ -f "$TARGET/config.sh" ] || cp -f "$TARGET/config.example.sh" "$TARGET/config.sh" 2>/dev/null
+
+ui_print "- 安装完成；重启生效，或在 KernelSU 模块页点「操作」"
+exit 0

@@ -1,0 +1,379 @@
+#!/usr/bin/env python3
+"""ascend — 在 proot 容器里以真 root 执行命令（Ascend 2.x）
+
+容器里这个进程是普通 app 身份，桥由 KernelSU 模块以 root 常驻，只听
+127.0.0.1 并且校验 token。
+
+  ascend '<cmd>'                 以 root 执行一条命令
+  echo ... | ascend              从 stdin 读命令
+  ascend --status                桥是否在跑
+  ascend --stream '<cmd>'        边跑边输出（logcat、ping…）
+  ascend --timeout 30 '<cmd>'    超时结束
+  ascend --as 2000 '<cmd>'       换 uid 执行
+  ascend --put <本地> <远端>      上传文件
+  ascend --get <远端> [本地]      下载文件
+  ascend --bg '<cmd>'            后台跑，打印任务 id
+  ascend --jobs / --job <id> / --kill <id>
+
+框架（ColorOS 挡了 pm/am/cmd 的 shellCommand 事务，用下面这些绕过去）：
+  ascend fw pkg-info <包>        包名 / uid / 版本 / 路径
+  ascend fw pkg-list [--third]   已安装包列表
+  ascend fw app-start <包|包/类>  启动并置前
+  ascend fw app-stop <包>        强停
+  ascend fw app-broadcast <动作>  发广播
+  ascend set get <ns> <键>       读设置（global/secure/system，走 content 命令）
+  ascend set put <ns> <键> <值>   写设置
+  ascend fw user-current         当前用户
+  ascend fw probe                框架桥自检
+
+  ascend doctor                  体检：把每条能力实测一遍
+"""
+import base64
+import binascii
+import json
+import os
+import secrets
+import shlex
+import socket
+import subprocess
+import sys
+
+HOME = os.path.expanduser("~") or "/root"
+if not os.path.isdir(os.path.join(HOME, ".dsh")):
+    HOME = "/root"
+TOKEN = os.path.join(HOME, ".ascend", "token")
+PORTF = os.path.join(HOME, ".ascend", "port")
+MARK = b"__RC__"
+PORT = 47777
+JOB_DIR = "/data/local/tmp/ascend-jobs"
+CHUNK = 48 * 1024
+
+HINT = ("  KernelSU 模块 ascend 没启用，或桥被杀。\n"
+        "  手动启动：ascend 修不了自己，去 KernelSU 里重新启用模块，或重启手机。")
+
+
+def shq(text):
+    return "'" + text.replace("'", "'\\''") + "'"
+
+
+def ensure_token():
+    os.makedirs(os.path.dirname(TOKEN), mode=0o700, exist_ok=True)
+    try:
+        value = open(TOKEN, encoding="utf-8").read().strip()
+    except OSError:
+        value = ""
+    if not value:
+        value = secrets.token_hex(24)
+        fd = os.open(TOKEN, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(value + "\n")
+    try:
+        int(open(PORTF, encoding="utf-8").read().strip())
+    except (OSError, ValueError):
+        with open(PORTF, "w", encoding="utf-8") as f:
+            f.write(f"{PORT}\n")
+
+
+def die(msg, code=111):
+    sys.stderr.write(msg.rstrip() + "\n")
+    sys.exit(code)
+
+
+def connect(timeout=5):
+    try:
+        port = int(open(PORTF, encoding="utf-8").read().strip())
+        sock = socket.create_connection(("127.0.0.1", port), timeout=timeout)
+    except OSError:
+        die(f"ascend: root 桥没在跑。\n{HINT}")
+    sock.settimeout(None)
+    return sock, port
+
+
+def send(sock, cmd):
+    token = open(TOKEN, encoding="utf-8").read().strip()
+    sock.sendall(token.encode() + b"\n" + cmd.encode())
+    sock.shutdown(socket.SHUT_WR)
+
+
+def run(cmd, stream=False, timeout=None, as_uid=None, sink=None, quiet=False, capture=False):
+    """跑一条命令。capture=True 时返回 (rc, 文本)。"""
+    if timeout:
+        cmd = f"timeout {int(timeout)} /system/bin/sh -c {shq(cmd)}"
+    if as_uid:
+        cmd = f"su {int(as_uid)} -c {shq(cmd)}"
+    sock, _ = connect()
+    send(sock, cmd)
+
+    buf = b""
+    rc = None
+    dec = b""
+    out = []
+
+    def emit(payload):
+        nonlocal dec
+        if not payload:
+            return
+        if sink is not None:
+            dec += payload
+            usable = len(dec) - len(dec) % 4
+            if usable:
+                chunk, dec = dec[:usable], dec[usable:]
+                try:
+                    sink.write(base64.b64decode(chunk))
+                except binascii.Error:
+                    pass
+        elif stream:
+            sys.stdout.buffer.write(payload)
+            sys.stdout.buffer.flush()
+        else:
+            out.append(payload)
+
+    try:
+        while True:
+            try:
+                data = sock.recv(65536)
+            except ConnectionResetError:
+                data = b""
+            if not data:
+                break
+            buf += data
+            at = buf.find(MARK)
+            if at >= 0:
+                emit(buf[:at])
+                rest = buf[at + len(MARK):]
+                buf = b""
+                try:
+                    rc = int(rest.split(b"\n", 1)[0].strip())
+                except ValueError:
+                    rc = 1
+                break
+            keep = len(MARK) - 1
+            if len(buf) > keep:
+                emit(buf[:-keep])
+                buf = buf[-keep:]
+    finally:
+        sock.close()
+
+    emit(buf)
+    if rc is None:
+        rc = 1
+
+    text = ""
+    if sink is not None:
+        if dec:
+            try:
+                sink.write(base64.b64decode(dec + b"=" * (-len(dec) % 4)))
+            except binascii.Error:
+                pass
+        sink.flush()
+    elif capture:
+        text = b"".join(out).decode("utf-8", "replace")
+    elif not stream and not quiet:
+        text = b"".join(out).decode("utf-8", "replace")
+        if text:
+            sys.stdout.write(text if text.endswith("\n") else text + "\n")
+    if capture:
+        return rc, text
+    return rc
+
+
+def fw(args):
+    return run("__FW__ " + " ".join(shq(a) if (" " in a or not a) else a for a in args))
+
+
+# ---------------- doctor ----------------
+
+def doctor(as_json=False):
+    checks = []
+
+    def add(name, ok, detail="", fix="", level=None):
+        lv = level or ("ok" if ok else "fail")
+        checks.append({"name": name, "ok": ok, "level": lv, "detail": detail, "fix": fix})
+
+    rc, text = run("id; echo '@'; cat /proc/self/attr/current 2>/dev/null; echo '@'; getenforce", capture=True)
+    text = text.replace("\x00", " ")
+    parts = [p.strip() for p in text.split("@")]
+    who = parts[0] if parts else ""
+    dom = parts[1].strip() if len(parts) > 1 else ""
+    enf = parts[2].strip() if len(parts) > 2 else ""
+    add("root 身份", rc == 0 and "uid=0" in who, f"{who} · {dom} · SELinux {enf}",
+        "模块没跑起来：去 KernelSU 重新启用 ascend")
+
+    rc2, _ = run("touch /data/local/tmp/.dsh_probe && rm -f /data/local/tmp/.dsh_probe", capture=True)
+    add("文件读写", rc2 == 0, "/data/local/tmp 可写" if rc2 == 0 else "写不进去")
+
+    rc3, t3 = run("cat /proc/version", capture=True)
+    add("内核信息", rc3 == 0 and len(t3) > 10, t3.strip()[:60])
+
+    rc4, t4 = run("__FW__ probe", capture=True)
+    fw_ok = "OK  IPackageManager" in t4
+    add("框架桥 binder", fw_ok, ("IPackageManager / IActivityManager / systemContext 都通"
+                                if fw_ok else "框架桥没装或 app_process 起不来"),
+        "重新启用模块，或检查 /data/local/tmp/ascend-fw.dex")
+
+    rc5, t5 = run("__FW__ pkg-info android", capture=True)
+    add("包信息查询", "package=android" in t5, (t5.splitlines()[0] if t5.splitlines() else ""),
+        "框架桥坏了：ascend fw probe 看细节")
+
+    rc6, t6 = run("content query --uri content://settings/global/device_name", capture=True)
+    add("设置读取", "value=" in t6, (t6.strip().splitlines()[0][:70] if t6.strip() else "读不到"),
+        "SettingsProvider 不可达")
+
+    rc7, t7 = run("dumpsys activity activities 2>/dev/null | head -1", capture=True)
+    add("dumpsys", rc7 == 0 and len(t7.strip()) > 0, "可取系统状态")
+
+    rc8, t8 = run("screencap -p /data/local/tmp/.dsh_shot.png && stat -c %s /data/local/tmp/.dsh_shot.png; rm -f /data/local/tmp/.dsh_shot.png", capture=True)
+    add("截屏", rc8 == 0 and t8.strip().isdigit(), f"{t8.strip()} 字节" if t8.strip().isdigit() else "失败")
+
+    rc9, t9 = run("pm list packages 2>&1 | head -1", capture=True)
+    pm_blocked = "Failed transaction" in t9
+    add("pm/am 二进制", not pm_blocked,
+        "被 ColorOS 挡（shellCommand 事务），框架类操作用 ascend fw / content" if pm_blocked else "可用",
+        "", level=None if not pm_blocked else "warn")
+
+    rc11, t11 = run("logcat -d -t 1 2>/dev/null | head -1", capture=True)
+    add("logcat", rc11 == 0 and len(t11.strip()) > 0, "可读日志")
+
+    ok = sum(1 for c in checks if c["ok"])
+    warn = sum(1 for c in checks if c.get("level") == "warn" and not c["ok"])
+    if as_json:
+        print(json.dumps({"ok": ok, "warn": warn, "total": len(checks), "checks": checks}, ensure_ascii=False))
+        return 0 if ok + warn == len(checks) else 1
+
+    tail = f"（{warn} 项受 ROM 限制）" if warn else ""
+    print(f"Ascend 通道体检：{ok}/{len(checks)} 项通过{tail}")
+    for c in checks:
+        mark = "✅" if c["ok"] else ("⚠️" if c.get("level") == "warn" else "❌")
+        line = f"{mark} {c['name']}"
+        if c["detail"]:
+            line += f" — {c['detail']}"
+        print(line)
+    bad = [c for c in checks if not c["ok"] and c.get("level") != "warn"]
+    if bad:
+        print("")
+        for c in bad:
+            if c["fix"]:
+                print(f"· {c['name']}：{c['fix']}")
+    return 0 if not bad else 1
+
+
+def main():
+    ensure_token()
+    args = sys.argv[1:]
+    if not args:
+        cmd = sys.stdin.read()
+        if not cmd.strip():
+            die("用法：ascend '<命令>'  或  echo '<命令>' | ascend", 2)
+        sys.exit(run(cmd))
+
+    head = args[0]
+    rest = args[1:]
+
+    if head in ("--help", "-h"):
+        print(__doc__.strip())
+        return
+    if head in ("--status", "--ping"):
+        sock, port = connect(timeout=3)
+        sock.close()
+        print(f"ascend: 桥正常（127.0.0.1:{port}）")
+        return
+    if head == "doctor":
+        sys.exit(doctor(as_json=("--json" in rest)))
+    if head == "set":
+        if len(rest) >= 3 and rest[0] == "get":
+            ns, key = rest[1], rest[2]
+            sys.exit(run(f"content query --uri content://settings/{ns}/{shq(key)} 2>&1"))
+        if len(rest) >= 4 and rest[0] == "put":
+            ns, key, val = rest[1], rest[2], rest[3]
+            sys.exit(run(f"content insert --uri content://settings/{ns} "
+                         f"--bind name:s:{shq(key)} --bind value:s:{shq(val)} 2>&1"))
+        if len(rest) >= 3 and rest[0] == "del":
+            ns, key = rest[1], rest[2]
+            sys.exit(run(f"content delete --uri content://settings/{ns} "
+                         f"--where \"name='{key}'\" 2>&1"))
+        die("用法：ascend set get|put|del <ns> <键> [值]", 2)
+    if head == "fw":
+        if not rest:
+            sys.exit(run("__FW__"))
+        sys.exit(run("__FW__ " + " ".join(rest)))
+    if head == "--stream":
+        sys.exit(run(" ".join(rest), stream=True))
+    if head == "--timeout":
+        if len(rest) < 2:
+            die("用法：ascend --timeout 秒 '<命令>'", 2)
+        sys.exit(run(" ".join(rest[1:]), timeout=rest[0]))
+    if head == "--as":
+        if len(rest) < 2:
+            die("用法：ascend --as UID '<命令>'", 2)
+        sys.exit(run(" ".join(rest[1:]), as_uid=rest[0]))
+
+    if head == "--put":
+        if len(rest) != 2:
+            die("用法：ascend --put <本地文件> <远端路径>", 2)
+        local, remote = rest
+        with open(local, "rb") as f:
+            data = f.read()
+        if run(f": > {shq(remote)}", quiet=True) != 0:
+            die("ascend: 无法在远端创建文件")
+        for at in range(0, len(data), CHUNK):
+            chunk = base64.b64encode(data[at:at + CHUNK]).decode()
+            if run(f"printf '%s' {shq(chunk)} | base64 -d >> {shq(remote)}", quiet=True) != 0:
+                die(f"ascend: 上传中断（第 {at // CHUNK + 1} 块）")
+        sys.stderr.write(f"ascend: 已上传 {local} -> {remote}（{len(data)} 字节）\n")
+        return
+
+    if head == "--get":
+        if not rest:
+            die("用法：ascend --get <远端路径> [本地文件]", 2)
+        remote = rest[0]
+        if len(rest) >= 2:
+            with open(rest[1], "wb") as f:
+                rc = run(f"base64 -w0 {shq(remote)}", sink=f)
+            if rc == 0:
+                sys.stderr.write(f"ascend: 已下载 {remote} -> {rest[1]}\n")
+            sys.exit(rc)
+        sys.exit(run(f"base64 -w0 {shq(remote)}", sink=sys.stdout.buffer))
+
+    if head == "--bg":
+        cmd = " ".join(rest)
+        if not cmd:
+            die("用法：ascend --bg '<命令>'", 2)
+        script = (f"mkdir -p {JOB_DIR}; "
+                  f"id=j$(date +%s%N | tail -c 7); "
+                  f"setsid /system/bin/sh -c {shq(cmd)} > {JOB_DIR}/$id.log 2>&1 & "
+                  f"echo $! > {JOB_DIR}/$id.pid; echo $id")
+        sys.exit(run(script))
+
+    if head == "--jobs":
+        script = (f"mkdir -p {JOB_DIR}; for p in {JOB_DIR}/*.pid; do "
+                  f"[ -e \"$p\" ] || continue; id=$(basename \"$p\" .pid); "
+                  f"pid=$(cat \"$p\"); "
+                  f"if kill -0 \"$pid\" 2>/dev/null; then st=running; else st=done; fi; "
+                  f"sz=$(stat -c %s {JOB_DIR}/$id.log 2>/dev/null); "
+                  f"echo \"$id $pid $st ${{sz:-0}}B\"; done")
+        sys.exit(run(script))
+
+    if head == "--job":
+        if not rest:
+            die("用法：ascend --job <id> [行数]", 2)
+        n = rest[1] if len(rest) > 1 and rest[1].isdigit() else "50"
+        sys.exit(run(f"tail -n {n} {JOB_DIR}/{shq(rest[0])}.log 2>/dev/null "
+                     f"|| echo '(没有这个任务的日志)'"))
+
+    if head == "--kill":
+        if not rest:
+            die("用法：ascend --kill <id>", 2)
+        jid = shq(rest[0])
+        script = (f"pid=$(cat {JOB_DIR}/{jid}.pid 2>/dev/null); "
+                  f"if [ -n \"$pid\" ] && kill -TERM -$pid 2>/dev/null; then echo killed $pid; "
+                  f"else echo '没能结束（任务可能已退出）'; fi")
+        sys.exit(run(script))
+
+    if head.startswith("--"):
+        die(f"ascend: 未知选项 {head}（ascend --help 看用法）", 2)
+
+    sys.exit(run(" ".join(args)))
+
+
+if __name__ == "__main__":
+    main()
