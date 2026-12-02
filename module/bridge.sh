@@ -18,6 +18,18 @@ ensure_payload() {
 
 ensure_payload
 ensure_bins
+
+# 端口已有 listener 时不要再 bind：之前会反复 "nc: bind: Address already in use"
+# 然后 supervisor 退出、service.sh 再拉起，日志里刷一堆失败。这里直接驻留等它。
+port_served() {
+  /system/bin/busybox nc -w 1 127.0.0.1 "$PORT" -e true >/dev/null 2>&1
+}
+
+if port_served; then
+  log "port $PORT already served; supervisor idles (pid $$)"
+  while :; do sleep 300; done
+fi
+
 log "bridge supervisor start pid $$ (port $PORT)"
 
 

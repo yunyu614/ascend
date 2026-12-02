@@ -1,5 +1,16 @@
 # CHANGELOG
 
+## 1.0.1
+
+稳定性修复。
+
+### 修复
+- **AscendFw probe 崩溃**：`app_process` 跑 probe 时会给主线程 prepare Looper，把 HwUI 渲染线程带起来，
+  进程退出阶段踩到已销毁的 mutex（`HandleUsingDestroyedMutex` / `libhwui CommonWorkerThread`）。
+  现在 probe 不走 Looper，其余命令结束后 `quitSafely` 再 `System.exit`，退出路径不再依赖 JVM 收尾。
+- **端口占用导致 supervisor 反复重启**：端口已被其他 listener 占用时，supervisor 会 `nc: bind: Address already in use`
+  然后退出，`service.sh` 再把它拉起来，日志里循环刷失败。现在启动前先探测端口，已被服务时直接驻留等待，不再抢绑。
+
 ## 1.0.0
 
 首个版本。

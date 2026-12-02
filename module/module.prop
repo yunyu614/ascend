@@ -1,6 +1,6 @@
 id=ascend
 name=Ascend
-version=1.0.0
-versionCode=100
+version=1.0.1
+versionCode=101
 author=yunyu614
 description=容器内 AI 助手的 root 通道：命令、文件、后台任务、框架操作。只监听回环，token 校验。

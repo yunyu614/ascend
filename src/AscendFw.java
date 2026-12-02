@@ -272,6 +272,15 @@ public class AscendFw {
     try { Object ctx = systemContext(); call(ctx, "getContentResolver"); System.out.println("OK  contentResolver"); } catch (Throwable t) { System.out.println("FAIL contentResolver " + t); }
   }
 
+  /** 退出前关掉 Looper，避免 app_process 在收尾阶段清理渲染线程时踩到已销毁的 mutex */
+  static void quitLooper() {
+    try {
+      Class<?> looper = Class.forName("android.os.Looper");
+      Object me = callStatic(looper, "myLooper");
+      if (me != null) call(me, "quitSafely");
+    } catch (Throwable ignored) { }
+  }
+
   static void prepareLooper() {
     try {
       Class<?> looper = Class.forName("android.os.Looper");
@@ -281,10 +290,13 @@ public class AscendFw {
   }
 
   public static void main(String[] args) {
+    int rc = 0;
     try {
-      prepareLooper();
       if (args.length == 0) { usage(); return; }
       String c = args[0];
+      // probe 只走 binder，不需要 Looper。给主线程 prepare 会把 HwUI 相关线程带起来，
+      // 进程退出时触发 HandleUsingDestroyedMutex（libhwui CommonWorkerThread）崩溃。
+      if (!"probe".equals(c)) prepareLooper();
       if (c.equals("probe")) probe();
       else if (c.equals("pkg-info")) pkgInfo(args[1]);
       else if (c.equals("pkg-list")) pkgList(Arrays.asList(args).contains("--third"));
@@ -302,8 +314,13 @@ public class AscendFw {
     } catch (InvocationTargetException e) {
       Throwable t = e.getCause() == null ? e : e.getCause();
       System.out.println("ERR " + t.getClass().getSimpleName() + ": " + t.getMessage());
+      rc = 1;
     } catch (Throwable t) {
       System.out.println("ERR " + t.getClass().getSimpleName() + ": " + t.getMessage());
+      rc = 1;
+    } finally {
+      quitLooper();
+      System.exit(rc);
     }
   }
 
