@@ -3,6 +3,7 @@
 # when it exits. While the bridge is healthy this process sleeps in wait(),
 # so there is no periodic wake-up.
 export PATH=/system/bin:/system/xbin:/product/bin
+cd / 2>/dev/null
 MODDIR=${0%/*}
 . "$MODDIR/lib.sh"
 

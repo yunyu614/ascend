@@ -1,6 +1,7 @@
 #!/system/bin/sh
 # KernelSU 模块页的「操作 / Action」按钮：一键把桥拉起来（不用重启手机）
 export PATH=/system/bin:/system/xbin:/product/bin
+cd / 2>/dev/null
 MODDIR=${0%/*}
 . "$MODDIR/lib.sh"
 

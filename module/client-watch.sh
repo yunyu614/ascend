@@ -2,6 +2,7 @@
 # Keeps the container-side ascend present and current.
 # One check at start, then filesystem events (inotifyd) — no polling.
 export PATH=/system/bin:/system/xbin:/product/bin
+cd / 2>/dev/null
 MODDIR=${0%/*}
 . "$MODDIR/lib.sh"
 

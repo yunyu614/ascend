@@ -4,6 +4,7 @@
 #   bridge.sh        keeps the root command listener up (restarts on exit)
 #   client-watch.sh  restores the container client on startup + filesystem events
 export PATH=/system/bin:/system/xbin:/product/bin
+cd / 2>/dev/null
 MODDIR=${0%/*}
 . "$MODDIR/lib.sh"
 
