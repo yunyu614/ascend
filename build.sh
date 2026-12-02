@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 # r8.jar：可用 R8 环境变量指定，否则在常见位置找
 R8=${R8:-}
 if [ -z "$R8" ]; then
-  for c in /root/workspace/omnix/tools/r8.jar "$HOME/tools/r8.jar" ./tools/r8.jar; do
+  for c in "$HOME/tools/r8.jar" ./tools/r8.jar /usr/share/r8/r8.jar; do
     [ -f "$c" ] && R8="$c" && break
   done
 fi
