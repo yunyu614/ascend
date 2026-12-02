@@ -3,7 +3,7 @@
 #
 # 协议（第一行之后的全部内容是一条命令）:
 #   <命令>                     → 以 root 身份执行（和 v1 完全一样）
-#   __FW__ <参数...>            → 走框架桥 ascend-fw.dex（绕开 ColorOS 挡掉的 cmd 事务）
+#   __FW__ <参数...>            → 走框架桥 ascend-fw.dex（绕开 ROM 挡掉的 cmd 事务）
 # 输出后面跟 __RC__<退出码>。
 export PATH=/system/bin:/system/xbin:/product/bin:/vendor/bin
 cd / 2>/dev/null || cd /data/local/tmp 2>/dev/null

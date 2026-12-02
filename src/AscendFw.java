@@ -4,7 +4,7 @@ import java.util.*;
 /**
  * AscendFw — framework bridge: talks to system services over binder.
  * Runs under app_process as root, talks to system services over binder with
- * normal (non-ShellCommand) transactions, which is what ColorOS blocks in `cmd`.
+ * normal (non-ShellCommand) transactions, which some vendor ROMs block in `cmd`.
  */
 public class AscendFw {
 

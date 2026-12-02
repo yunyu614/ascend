@@ -15,7 +15,7 @@
   ascend --bg '<cmd>'            后台跑，打印任务 id
   ascend --jobs / --job <id> / --kill <id>
 
-框架（ColorOS 挡了 pm/am/cmd 的 shellCommand 事务，用下面这些绕过去）：
+框架（部分定制 ROM 会拦截 pm/am/cmd 的 shellCommand 事务，用下面这些绕过去）：
   ascend fw pkg-info <包>        包名 / uid / 版本 / 路径
   ascend fw pkg-list [--third]   已安装包列表
   ascend fw app-start <包|包/类>  启动并置前
@@ -228,7 +228,7 @@ def doctor(as_json=False):
     rc9, t9 = run("pm list packages 2>&1 | head -1", capture=True)
     pm_blocked = "Failed transaction" in t9
     add("pm/am 二进制", not pm_blocked,
-        "被 ColorOS 挡（shellCommand 事务），框架类操作用 ascend fw / content" if pm_blocked else "可用",
+        "被系统拦截（shellCommand 事务），框架类操作用 ascend fw / content" if pm_blocked else "可用",
         "", level=None if not pm_blocked else "warn")
 
     rc11, t11 = run("logcat -d -t 1 2>/dev/null | head -1", capture=True)

@@ -98,7 +98,7 @@ APP_PACKAGE=""   # 容器应用包名，留空自动探测
 
 ## 兼容性
 
-Android 12 及以上，KernelSU 或 Magisk。已在 Android 17 / ColorOS 4 实测。
+Android 12 及以上，KernelSU 或 Magisk。已在 Android 17 / HyperOS 4（Redmi）实测。
 
 `pm`、`am`、`settings`、`input`、`cmd` 在部分定制系统上被拦截（返回 `Failed transaction`），
 这类操作请用 `fw` / `set` 子命令。
