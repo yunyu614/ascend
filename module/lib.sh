@@ -4,7 +4,7 @@
 
 LOG=${DSH_ROOT_LOG:-/data/local/tmp/ascend.log}
 CLIENT=usr/local/bin/ascend
-BINS="dshsh ascend-fw.dex"
+BINS="ascend-fw.dex"
 
 log() {
   echo "[$(date '+%m-%d %H:%M:%S')] $*" >> "$LOG"

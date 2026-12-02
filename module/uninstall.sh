@@ -11,12 +11,10 @@ pkill -f ascend-conn.sh 2>/dev/null
 rm -f "$DATA_DIR/ascend-conn.sh"
 rm -f "$DATA_DIR/ascend.log"
 rm -f "$DATA_DIR/ascend-event.sh"
-rm -f "$DATA_DIR/dshsh"
 rm -f "$DATA_DIR/ascend-fw.dex"
 
-for base in /data/user/0 /data/data; do
-  f="$base/io.github.ccch1mneyyy.dsh_app/files/runtime/rootfs/usr/local/bin/ascend"
-  [ -f "$f" ] && rm -f "$f"
+for d in /data/user/0/*/files/runtime/rootfs /data/data/*/files/runtime/rootfs; do
+  [ -f "$d/usr/local/bin/ascend" ] && rm -f "$d/usr/local/bin/ascend"
 done
 
 echo "ascend: removed"

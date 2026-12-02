@@ -4,11 +4,9 @@ export PATH=/system/bin:/system/xbin:/product/bin:/vendor/bin
 
 find_token() {
   if [ -n "$DSH_TOKEN_FILE" ]; then echo "$DSH_TOKEN_FILE"; return; fi
-  for base in /data/user/0 /data/data; do
-    f="$base/io.github.ccch1mneyyy.dsh_app/files/runtime/rootfs/root/.ascend/token"
+  for f in /data/user/0/*/files/runtime/rootfs/root/.ascend/token; do
     if [ -s "$f" ]; then echo "$f"; return; fi
   done
-  ls /data/user/0/*/files/runtime/rootfs/root/.ascend/token 2>/dev/null | head -n 1
 }
 
 TOKEN_FILE=$(find_token)

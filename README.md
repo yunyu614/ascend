@@ -116,7 +116,7 @@ Android 12 及以上，KernelSU 或 Magisk。已在 Android 17 / ColorOS 4 实�
 ./pack.sh     # dist/ascend-v<版本>.zip
 ```
 
-需要 `javac` 和 `r8.jar`（路径在 `build.sh` 顶部）。
+需要 `javac` 和 `r8.jar`，用 `R8=/path/to/r8.jar ./build.sh` 指定，或放在常见位置自动查找。
 
 ## 结构
 

@@ -1,31 +1,48 @@
 #!/system/bin/sh
-# 装/升级 Ascend（需要 root）。用法：su -c 'sh install.sh'
+# 装 / 升级 Ascend（需要 root）
+#   su -c 'sh install.sh'                从本目录的 module/ 安装
+#   su -c 'sh install.sh /path/to/module' 从指定目录安装
 set -e
-SRC=${1:-/sdcard/Download/dshmod.new}
-M=/data/adb/modules/ascend
-R=/data/user/0/io.github.ccch1mneyyy.dsh_app/files/runtime/rootfs
+HERE=$(cd "$(dirname "$0")" 2>/dev/null && pwd)
+if [ -n "$1" ]; then
+  SRC=$1
+elif [ -f "$HERE/module/module.prop" ]; then
+  SRC="$HERE/module"
+elif [ -f "$HERE/module.prop" ]; then
+  SRC="$HERE"
+else
+  echo "找不到模块文件，请把 zip 解压后从模块目录执行，或传入路径" >&2
+  exit 1
+fi
 
-echo "== 安装到 $M =="
+M=/data/adb/modules/ascend
+
+echo "== 源目录 $SRC =="
 mkdir -p "$M/bin"
-for f in module.prop lib.sh conn.sh conn.legacy.sh bridge.sh service.sh client-watch.sh uninstall.sh customize.sh action.sh ascend; do
+for f in module.prop lib.sh conn.sh conn.legacy.sh bridge.sh service.sh \
+         client-watch.sh uninstall.sh customize.sh action.sh ascend; do
   [ -f "$SRC/$f" ] && cp -f "$SRC/$f" "$M/$f"
 done
-for f in dshsh ascend-fw.dex; do
+for f in ascend-fw.dex; do
   [ -f "$SRC/bin/$f" ] && cp -f "$SRC/bin/$f" "$M/bin/$f"
 done
-chmod 755 "$M"/*.sh "$M/ascend" "$M/bin/dshsh" 2>/dev/null
-chmod 644 "$M/lib.sh" "$M/module.prop" "$M/bin/ascend-fw.dex" 2>/dev/null
+[ -f "$M/config.sh" ] || { [ -f "$SRC/config.example.sh" ] && cp -f "$SRC/config.example.sh" "$M/config.sh"; }
+
+chmod 755 "$M"/*.sh "$M/ascend" 2>/dev/null
+chmod 644 "$M/lib.sh" "$M/module.prop" "$M/config.sh" "$M/bin/ascend-fw.dex" 2>/dev/null
 
 echo "== 铺运行文件 =="
-cp -f "$M/bin/dshsh" /data/local/tmp/dshsh && chmod 755 /data/local/tmp/dshsh
-cp -f "$M/bin/ascend-fw.dex" /data/local/tmp/ascend-fw.dex && chmod 644 /data/local/tmp/ascend-fw.dex
+cp -f "$M/bin/ascend-fw.dex" /data/local/tmp/ascend-fw.dex
+chmod 644 /data/local/tmp/ascend-fw.dex
 
 echo "== 铺容器客户端 =="
-mkdir -p "$R/usr/local/bin"
-cp -f "$M/ascend" "$R/usr/local/bin/ascend"
-chmod 755 "$R/usr/local/bin/ascend"
+for d in /data/user/0/*/files/runtime/rootfs /data/data/*/files/runtime/rootfs; do
+  [ -d "$d/usr/local/bin" ] || continue
+  cp -f "$M/ascend" "$d/usr/local/bin/ascend" && chmod 755 "$d/usr/local/bin/ascend"
+  echo "  -> $d/usr/local/bin/ascend"
+done
 
-echo "== 重启桥 =="
+echo "== 重启守护 =="
 pkill -f 'ascend/[b]ridge.sh' 2>/dev/null || true
 pkill -f 'ascend/[c]lient-watch.sh' 2>/dev/null || true
 sleep 1

@@ -9,7 +9,6 @@ ui_print "- Ascend 2.1"
 ui_print "- root 命令 + 框架桥 + SELinux 域切换"
 
 set_perm_recursive "$MODPATH" 0 0 0755 0644
-set_perm "$MODPATH/bin/dshsh" 0 0 0755 2>/dev/null
 set_perm "$MODPATH/conn.sh" 0 0 0755 2>/dev/null
 set_perm "$MODPATH/bridge.sh" 0 0 0755 2>/dev/null
 set_perm "$MODPATH/service.sh" 0 0 0755 2>/dev/null

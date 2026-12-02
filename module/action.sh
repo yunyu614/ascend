@@ -8,7 +8,6 @@ MODDIR=${0%/*}
 echo "== Ascend =="
 ensure_bins
 echo "框架桥: $( [ -s /data/local/tmp/ascend-fw.dex ] && echo 就位 || echo 缺失 )"
-echo "域切换: $( [ -x /data/local/tmp/dshsh ] && echo 就位 || echo 缺失 )"
 
 if pgrep -f 'ascend/[b]ridge.sh' >/dev/null 2>&1; then
   echo "桥已在跑"
