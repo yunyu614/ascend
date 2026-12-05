@@ -30,18 +30,19 @@ su -c 'sh /path/to/ascend/install.sh'
 
 ### 插件
 
-```sh
+两种装法，都指向 `plugin/local-ascend/`：
+
+```
 dsh plugin --profile web add plugin/local-ascend
 ```
 
-装完重启一次引擎（`lib/` 改动不热加载）。
+或在 App 里手动导入 npm pack 打出的 `dist/local-ascend-1.0.3.tgz`：
 
-| 位置 | 内容 |
-|---|---|
-| 输入框上方 | 通道状态，每分钟刷新 |
-| 全部功能 → Ascend 通道 | 状态、设备信息、能力列表 |
-| 全部功能 → 桥日志 | 守护进程日志 |
-| 加号面板 | 体检、日志 |
+```
+cd plugin/local-ascend && npm pack --pack-destination ../../dist
+```
+
+装完重启一次引擎（`lib/` 改动不热加载）。插件只是界面层，真正的 root 能力在模块里。
 
 ## 命令
 

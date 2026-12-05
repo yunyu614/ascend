@@ -29,18 +29,7 @@ PYZ
 echo "已生成 $OUT"
 sha256sum "$OUT" | tee "$OUT.sha256"
 
-# 插件包
-PVER=$(node -p "require('./plugin/local-ascend/package.json').version")
-POUT="dist/local-ascend-v${PVER}.zip"
-rm -f "$POUT"
-python3 - "$ROOT/plugin/local-ascend" "$POUT" <<'PYZ'
-import os, sys, zipfile
-src, out = sys.argv[1], sys.argv[2]
-with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-    for root, dirs, files in os.walk(src):
-        dirs[:] = [d for d in dirs if d != 'node_modules']
-        for f in sorted(files):
-            p = os.path.join(root, f)
-            z.write(p, os.path.relpath(p, os.path.dirname(src)))
-PYZ
-echo "已生成 $POUT"
+# 插件包：用 npm pack 出 .tgz（App 手动导入只认这种）
+rm -f dist/local-ascend-*.tgz
+( cd plugin/local-ascend && npm pack --pack-destination "$ROOT/dist" >/dev/null )
+echo "已生成 dist/local-ascend-$(node -p "require('./plugin/local-ascend/package.json').version").tgz"
