@@ -89,3 +89,11 @@ ensure_client() {
   fi
   return 0
 }
+
+# 端口是否在监听：读 /proc/net/tcp*，不依赖 busybox / nc。
+# 精简 ROM 上没有 /system/bin/busybox，用 nc 探测会把「在听」报成「没起来」。
+port_listening() {
+  hex=$(printf '%04X' "${1:-47777}" 2>/dev/null) || return 1
+  awk -v h=":$hex" '$4 == "0A" { split($2, a, ":"); if (":" a[2] == h) { f = 1 } }
+                     END { exit !f }' /proc/net/tcp /proc/net/tcp6 2>/dev/null
+}

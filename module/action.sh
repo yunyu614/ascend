@@ -20,9 +20,14 @@ if ! pgrep -f 'ascend/[c]lient-watch.sh' >/dev/null 2>&1; then
   echo "已启动客户端守护"
 fi
 sleep 2
-if /system/bin/busybox nc -w 3 127.0.0.1 47777 -e true >/dev/null 2>&1; then
-  echo "端口 47777: 在听"
+PORT=${DSH_ROOT_PORT:-}
+if [ -z "$PORT" ]; then
+  [ -f "$MODDIR/config.sh" ] && . "$MODDIR/config.sh" 2>/dev/null
+  PORT=${PORT:-47777}
+fi
+if port_listening "$PORT"; then
+  echo "端口 $PORT: 在听"
 else
-  echo "端口 47777: 没起来，看 $LOG"
+  echo "端口 $PORT: 没起来，看 $LOG"
 fi
 tail -5 "$LOG" 2>/dev/null

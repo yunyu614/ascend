@@ -3,7 +3,9 @@
 // 这个插件本身不持有任何特权：它只是调用容器里的 ascend 客户端，
 // 把 KernelSU 模块 ascend 的状态和设备信息画到手机界面上。
 //
-// 找不到客户端时不会报错崩掉，而是在面板里给安装提示。
+// 两条纪律：
+//   1. 客户端路径每次现查，不在加载时定死（模块可能在插件之后才铺好客户端）
+//   2. 点按一律先回 pending，慢活放到 result 里跑（App 只等 3 秒）
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -16,17 +18,29 @@ const CANDIDATES = [
   '/usr/bin/ascend',
 ]
 
-const CLI = CANDIDATES.find((p) => {
-  try { return existsSync(p) } catch { return false }
-})
+let cliPath = null
+let cliCheckedAt = 0
+
+// 现查客户端：装模块之前是 null，装完之后下一次调用就能用上
+function cli() {
+  if (cliPath && existsSync(cliPath)) return cliPath
+  if (cliPath === null && Date.now() - cliCheckedAt < 5_000) return null
+  cliCheckedAt = Date.now()
+  cliPath = CANDIDATES.find((p) => {
+    try { return existsSync(p) } catch { return false }
+  }) || null
+  return cliPath
+}
 
 const CACHE_MS = 30_000
 let cache = { at: 0, value: null }
+let last = null
 
 function exec(args, timeout = 30_000) {
   return new Promise((resolve) => {
-    if (!CLI) return resolve({ ok: false, out: '', err: '没找到 ascend 客户端', missing: true })
-    execFile(CLI, args, { timeout, maxBuffer: 1 << 20 }, (err, stdout, stderr) => {
+    const bin = cli()
+    if (!bin) return resolve({ ok: false, out: '', err: '没找到 ascend 客户端', missing: true })
+    execFile(bin, args, { timeout, maxBuffer: 1 << 20 }, (err, stdout, stderr) => {
       resolve({ ok: !err, out: String(stdout || ''), err: String(stderr || ''), missing: false })
     })
   })
@@ -36,6 +50,7 @@ const zh = (locale) => !String(locale || '').startsWith('en')
 const L = (locale, cn, en) => (zh(locale) ? cn : en)
 
 // 一条命令把设备信息取回来，比来回连十次省事
+// 容器里没有 /data，取不到时退回根分区，别让整行消失
 const INFO_SCRIPT = [
   'echo "model=$(getprop ro.product.model)"',
   'echo "brand=$(getprop ro.product.brand)"',
@@ -44,7 +59,7 @@ const INFO_SCRIPT = [
   'echo "kernel=$(uname -r)"',
   'echo "selinux=$(getenforce)"',
   'echo "uptime=$(uptime | sed "s/.*up //;s/,.*//" | tr -s " ")"',
-  'echo "data=$(df -h /data 2>/dev/null | tail -1 | tr -s " " | cut -d" " -f3,2,5)"',
+  'd=$(df -h /data 2>/dev/null | tail -1); [ -n "$d" ] && echo "disk=$(echo "$d" | tr -s " " | cut -d" " -f3,2,5)" || echo "disk=$(df -h / 2>/dev/null | tail -1 | tr -s " " | cut -d" " -f3,2,5)"',
 ].join('\n')
 
 function parseInfo(text) {
@@ -57,16 +72,20 @@ function parseInfo(text) {
 }
 
 async function gather(locale) {
-  const status = await exec(['--status'], 5_000)
+  const status = await exec(['--status'], 8_000)
   const alive = status.ok && status.out.includes('桥正常')
 
   if (!alive) {
+    const why = (status.err || '').trim().split('\n').filter(Boolean).pop() || ''
     return {
       alive: false,
-      note: CLI ? L(locale, '桥没在跑：KernelSU 模块页点「操作」，或重启手机', 'Bridge is down: tap Action in KernelSU or reboot') : L(locale, '容器里没有 ascend，先装模块', 'ascend not found in this container'),
+      note: !cli()
+        ? L(locale, '容器里没有 ascend，先装模块', 'ascend not found in this container')
+        : (why || L(locale, '桥没在跑：KernelSU 模块页点「操作」，或重启手机', 'Bridge is down: tap Action in KernelSU or reboot')),
       rows: [],
       info: {},
       score: '—',
+      ok: 0,
       warn: 0,
       total: 0,
     }
@@ -74,7 +93,7 @@ async function gather(locale) {
 
   const [rawInfo, doc] = await Promise.all([
     exec([INFO_SCRIPT], 20_000),
-    exec(['doctor', '--json'], 45_000),
+    exec(['doctor', '--json'], 50_000),
   ])
 
   let parsed = { checks: [], ok: 0, total: 0, warn: 0 }
@@ -97,6 +116,7 @@ async function gather(locale) {
     })),
     info: parseInfo(rawInfo.out),
     score: `${parsed.ok}/${parsed.total}`,
+    ok: parsed.ok || 0,
     warn: parsed.warn || 0,
     total: parsed.total || 0,
   }
@@ -107,7 +127,19 @@ async function cachedGather(locale, force = false) {
   if (!force && cache.value && now - cache.at < CACHE_MS) return cache.value
   const value = await gather(locale)
   cache = { at: now, value }
+  last = value
   return value
+}
+
+function diagText(g) {
+  const lines = [
+    `status: ${g.alive ? 'up' : 'down'}`,
+    `score: ${g.score}`,
+    `cli: ${cli() || 'not found'}`,
+    ...Object.entries(g.info || {}).map(([k, v]) => `${k}: ${v}`),
+    ...(g.rows || []).map((r) => `- ${r.title}: ${r.trailing} ${r.subtitle}`),
+  ]
+  return lines.join('\n').slice(0, 8000)
 }
 
 function infoItems(info, locale) {
@@ -117,7 +149,7 @@ function infoItems(info, locale) {
   if (info.kernel) items[L(locale, '内核', 'Kernel')] = String(info.kernel).slice(0, 42)
   if (info.selinux) items['SELinux'] = info.selinux
   if (info.uptime) items[L(locale, '已运行', 'Uptime')] = info.uptime
-  if (info.data) items[L(locale, 'data 分区', 'Data')] = info.data
+  if (info.disk) items[L(locale, '磁盘 已用/总量', 'Disk used/total')] = info.disk
   return items
 }
 
@@ -128,7 +160,7 @@ export function apply(ctx) {
       const locale = caps?.locale
       let stop = false
       const tick = async () => {
-        const r = await exec(['--status'], 4_000)
+        const r = await exec(['--status'], 8_000)
         if (stop) return
         const up = r.ok && r.out.includes('桥正常')
         emit({
@@ -171,6 +203,7 @@ export function apply(ctx) {
           ],
         }
       },
+      // 面板数据是推送，不受点按 3 秒限制；慢活放这里跑来
       data: async (scope, emit, caps) => {
         const locale = caps?.locale
         const g = await cachedGather(locale)
@@ -178,7 +211,7 @@ export function apply(ctx) {
           state: g.alive ? L(locale, '正常', 'up') : L(locale, '断开', 'down'),
           stateTone: g.alive ? 'good' : 'bad',
           score: g.score,
-          scoreCaption: g.total ? `${g.ok ?? ''}${g.warn ? L(locale, ` · ${g.warn} 项受限`, ` · ${g.warn} limited`) : ''}` : '',
+          scoreCaption: g.total ? `${g.ok}${g.warn ? L(locale, ` · ${g.warn} 项受限`, ` · ${g.warn} limited`) : ''}` : '',
           infoRows: infoItems(g.info, locale),
           note: g.note,
           noteTone: g.alive ? (g.warn ? 'warn' : 'good') : 'bad',
@@ -187,21 +220,22 @@ export function apply(ctx) {
         return () => {}
       },
       actions: {
-        refresh: async (scope, event) => {
+        // 清缓存并让 App 重取 data，体检在 data 里跑，点按立刻返回
+        refresh: (scope, event) => {
           cache = { at: 0, value: null }
-          const g = await cachedGather(event?.locale, true)
-          return { toast: g.alive ? L(event?.locale, `体检：${g.score} 项通过`, `Checks: ${g.score}`) : L(event?.locale, '通道没起来', 'Bridge is down'), refresh: true }
+          return {
+            toast: L(event?.locale, '正在重新体检', 'Rechecking'),
+            refresh: true,
+          }
         },
-        copydiag: async (scope, event) => {
-          const g = await cachedGather(event?.locale)
-          const lines = [
-            `status: ${g.alive ? 'up' : 'down'}`,
-            `score: ${g.score}`,
-            `cli: ${CLI || 'not found'}`,
-            ...Object.entries(g.info).map(([k, v]) => `${k}: ${v}`),
-            ...g.rows.map((r) => `- ${r.title}: ${r.trailing} ${r.subtitle}`),
-          ]
-          return { copy: lines.join('\n').slice(0, 8000), toast: L(event?.locale, '诊断已复制', 'Copied') }
+        copydiag: (scope, event) => {
+          if (!last) {
+            return { toast: L(event?.locale, '还在体检，稍后再点一次', 'Still checking, try again') }
+          }
+          return {
+            copy: diagText(last),
+            toast: L(event?.locale, '诊断已复制', 'Copied'),
+          }
         },
       },
     })
@@ -232,24 +266,30 @@ export function apply(ctx) {
       },
     })
 
-    // ---- 加号面板的两个快捷入口 ----
-    ctx.dshGo.on('doctor', async (scope, event) => {
-      const g = await cachedGather(event?.locale, true)
-      if (!g.alive) return { toast: L(event?.locale, '通道没起来：模块页点「操作」', 'Bridge down: tap Action in KernelSU') }
-      return { toast: L(event?.locale, `体检：${g.score} 项通过`, `Checks: ${g.score}`), open: 'panel:root' }
-    })
+    // ---- 加号面板 ----
+    ctx.dshGo.on('doctor', (scope, event) => ({
+      pending: { label: L(event?.locale, '正在体检', 'Checking'), timeoutMs: 60_000 },
+      result: async () => {
+        const g = await cachedGather(event?.locale, true)
+        if (!g.alive) {
+          return { toast: L(event?.locale, '通道没起来：模块页点「操作」', 'Bridge down: tap Action in KernelSU') }
+        }
+        return { toast: L(event?.locale, `体检：${g.score} 项通过`, `Checks: ${g.score}`) }
+      },
+    }))
 
     ctx.dshGo.on('openlog', () => ({ open: 'panel:log' }))
 
     // ---- 输入框上方「复制诊断」 ----
-    ctx.dshGo.on('copydiag', async (scope, event) => {
-      const g = await cachedGather(event?.locale)
-      if (!g.alive) return { toast: L(event?.locale, '通道没起来，没什么可复制的', 'Bridge is down') }
-      const lines = [
-        `score: ${g.score}`,
-        ...Object.entries(g.info).map(([k, v]) => `${k}: ${v}`),
-      ]
-      return { copy: lines.join('\n').slice(0, 8000), toast: L(event?.locale, '已复制', 'Copied') }
-    })
+    ctx.dshGo.on('copydiag', (scope, event) => ({
+      pending: { label: L(event?.locale, '正在取诊断', 'Collecting'), timeoutMs: 60_000 },
+      result: async () => {
+        const g = await cachedGather(event?.locale)
+        if (!g.alive) {
+          return { toast: L(event?.locale, '通道没起来，没什么可复制的', 'Bridge is down') }
+        }
+        return { copy: diagText(g), toast: L(event?.locale, '已复制', 'Copied') }
+      },
+    }))
   })
 }

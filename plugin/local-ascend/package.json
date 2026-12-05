@@ -1,6 +1,6 @@
 {
   "name": "local-ascend",
-  "version": "1.0.0",
+  "version": "1.0.3",
   "private": true,
   "type": "module",
   "main": "lib/index.js",

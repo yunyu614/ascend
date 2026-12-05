@@ -30,6 +30,11 @@ while :; do
     continue
   fi
   ensure_client
+  if [ ! -x /system/bin/inotifyd ]; then
+    # 没有 inotifyd 的 ROM：退化成 5 分钟一次检查，别 2 秒空转刷日志
+    log "inotifyd 不可用，改为 5 分钟轮询"
+    while :; do ensure_client; sleep 300; done
+  fi
   BINDIR="$ROOTFS/usr/local/bin"
   mkdir -p "$BINDIR" 2>/dev/null
   # n/d: a file in usr/local/bin was created or deleted

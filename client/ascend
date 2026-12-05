@@ -83,7 +83,7 @@ def connect(timeout=5):
     try:
         port = int(open(PORTF, encoding="utf-8").read().strip())
         sock = socket.create_connection(("127.0.0.1", port), timeout=timeout)
-    except OSError:
+    except (OSError, ValueError):
         die(f"ascend: root 桥没在跑。\n{HINT}")
     sock.settimeout(None)
     return sock, port
@@ -274,7 +274,22 @@ def main():
         return
     if head in ("--status", "--ping"):
         sock, port = connect(timeout=3)
-        sock.close()
+        try:
+            send(sock, "true")
+            buf = b""
+            while b"__RC__" not in buf:
+                data = sock.recv(4096)
+                if not data:
+                    break
+                buf += data
+        finally:
+            sock.close()
+        reply = buf.decode("utf-8", "replace")
+        if "AUTH_FAIL" in reply:
+            die("ascend: 桥在跑，但 token 不匹配。\n"
+                "  容器里的 token 和模块读到的不一致；重启引擎让它重读，或重启手机。")
+        if "__RC__0" not in reply:
+            die("ascend: 桥在跑，但握手没完成（模块可能正在重启）。")
         print(f"ascend: 桥正常（127.0.0.1:{port}）")
         return
     if head == "doctor":
