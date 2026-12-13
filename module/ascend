@@ -49,7 +49,7 @@ MARK = b"__RC__"
 PORT = 47777
 JOB_DIR = "/data/local/tmp/ascend-jobs"
 CHUNK = 48 * 1024
-VERSION = "1.0.4"
+VERSION = "1.0.5"
 
 HINT = ("  KernelSU 模块 ascend 没启用，或桥被杀。\n"
         "  手动启动：ascend 修不了自己，去 KernelSU 里重新启用模块，或重启手机。")
@@ -228,11 +228,21 @@ def doctor(as_json=False):
     rc8, t8 = run("screencap -p /data/local/tmp/.dsh_shot.png && stat -c %s /data/local/tmp/.dsh_shot.png; rm -f /data/local/tmp/.dsh_shot.png", capture=True)
     add("截屏", rc8 == 0 and t8.strip().isdigit(), f"{t8.strip()} 字节" if t8.strip().isdigit() else "失败")
 
-    rc9, t9 = run("pm list packages 2>&1 | head -1", capture=True)
-    pm_blocked = "Failed transaction" in t9
-    add("pm/am 二进制", not pm_blocked,
-        "被系统拦截（shellCommand 事务），框架类操作用 ascend fw / content" if pm_blocked else "可用",
-        "", level=None if not pm_blocked else "warn")
+    # pm/am：有的 ROM（HyperOS 4 实测）把系统服务的 shellCommand 事务从 AIDL 里裁掉了，
+    # 二进制直接 Failed transaction。这种用 ascend pm / ascend am 走框架桥即可，不算故障；
+    # 框架桥也接不上才算真问题。
+    # 注意：管道末端 head 的退出码恒为 0，不能拿 rc 判断；看内容。
+    rc9, t9 = run("pm list packages 2>&1 | head -2", capture=True)
+    if "package:" in t9 and "Failed transaction" not in t9:
+        add("pm/am", True, "系统二进制可用")
+    else:
+        # 框架桥返回的是纯包名（没有 pm 的 "package:" 前缀），按内容判断
+        rcb, tb = run("__FW__ pm list packages", capture=True)
+        probe = tb.strip()[:400]
+        if probe and "ERR" not in probe and "Failed transaction" not in probe and "没实现" not in probe:
+            add("pm/am", True, "本 ROM 没有 shellCommand，已由 ascend pm / ascend am 接管")
+        else:
+            add("pm/am", False, "二进制和框架桥都接不上", "ascend fw probe 看细节")
 
     rc11, t11 = run("logcat -d -t 1 2>/dev/null | head -1", capture=True)
     add("logcat", rc11 == 0 and len(t11.strip()) > 0, "可读日志")
@@ -335,7 +345,18 @@ def main():
     if head == "fw":
         if not rest:
             sys.exit(run("__FW__"))
-        sys.exit(run("__FW__ " + " ".join(rest)))
+        sys.exit(run("__FW__ " + " ".join(shq(a) for a in rest)))
+
+    if head in ("pm", "am"):
+        # 有的 ROM（HyperOS 4 实测）把系统服务的 shellCommand 事务裁掉了，
+        # pm/am 二进制会直接 Failed transaction。先走框架桥的等价实现，
+        # 桥不认这条子命令时再退回系统二进制，把它的原始报错透出来。
+        rc, text = run(f"__FW__ {head} " + " ".join(shq(a) for a in rest), capture=True)
+        if rc == 0:
+            if text:
+                sys.stdout.write(text if text.endswith("\n") else text + "\n")
+            sys.exit(0)
+        sys.exit(run(" ".join([head] + rest)))
     if head == "--stream":
         sys.exit(run(" ".join(rest), stream=True))
     if head == "--timeout":

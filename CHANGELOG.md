@@ -1,5 +1,33 @@
 # CHANGELOG
 
+## 1.0.5
+
+处理 ROM 裁掉 `shellCommand` 之后 pm / am 全废的问题。
+
+### 模块 / 框架桥
+
+- `AscendFw` 增加 pm / am 兼容层，把常用子命令翻译成具体 binder 调用：
+  `pm list packages|path|uninstall|clear|grant|revoke|enable|disable|dump`、
+  `am start|force-stop|kill|broadcast|stack|task-kill`，
+  另有独立子命令 `pkg-path`、`pkg-enable` / `pkg-disable`、`task-list`、`task-kill`、`app-kill`。
+- `conn.sh` 的 `__FW__` 路由改成先 `eval set --` 再 `"$@"` 传参，
+  带空格的参数（例如 `am broadcast "a b"`）不再被切碎。
+- `conn.sh` 回到自带 token 探测、不 source 外部脚本：热路径上少一个依赖，
+  就少一种「别处没铺好导致通道全断」的可能。
+
+### 客户端
+
+- 新增 `ascend pm ...` 与 `ascend am ...`：先走框架桥，桥不认这条子命令时再退回系统二进制，
+  原始报错照常透出。
+- `doctor` 的 pm / am 项改成按内容判定。管道末端的 `head` 退出码恒为 0，拿 rc 判断会误判成可用；
+  本 ROM 没有 `shellCommand` 时如实说明「已由 ascend pm / ascend am 接管」，不再报故障。
+
+### 实测
+
+HyperOS 4 / Android 17：`pm`、`am` 均报 `Failed transaction (2147483646)`；
+`ascend pm list packages`、`ascend pm path <包>`、`ascend am stack` 正常；
+`ascend doctor` 10/10 通过。
+
 ## 1.0.4
 
 适配 DSH Go 0.3（`dsh 0.3.0-rc.1`），顺手把通道探测和构建收口。

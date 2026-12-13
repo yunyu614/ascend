@@ -177,6 +177,33 @@ ascend --put ./example.txt /data/local/tmp/example.txt
 ascend --get /data/local/tmp/example.txt ./example.txt
 ```
 
+### pm / am（ROM 裁掉 shellCommand 时的等价入口）
+
+部分 ROM（实测 HyperOS 4 / Android 17）把系统服务的 `shellCommand` 事务从 AIDL 接口里删掉了，
+`pm`、`am` 二进制会直接报 `Failed transaction (2147483646)`。Ascend 把常用子命令翻译成具体
+binder 调用，命令照旧敲：
+
+```sh
+# 与 pm 等价的子集
+ascend pm list packages            # 支持 --third / -3
+ascend pm path <包名>
+ascend pm uninstall <包名> [--keep]
+ascend pm clear <包名>
+ascend pm grant <包名> <权限> / pm revoke <包名> <权限>
+ascend pm enable <包名> / pm disable <包名> [--user N]
+ascend pm dump <包名>
+
+# 与 am 等价的子集
+ascend am start <包名|包/类>
+ascend am force-stop <包名>
+ascend am kill <包名>
+ascend am broadcast <动作>
+ascend am stack                   # 当前任务栈（taskId + 包名）
+ascend am task-kill <taskId>
+```
+
+网关先走框架桥，桥不认这条子命令时自动退回系统二进制，原始报错照常透出。
+
 ### 应用与系统设置
 
 ```sh

@@ -8,9 +8,29 @@
 export PATH=/system/bin:/system/xbin:/product/bin:/vendor/bin
 cd / 2>/dev/null || cd /data/local/tmp 2>/dev/null
 
-# 与模块其它脚本共用同一套探测逻辑：rootfs 布局换了、包名没配，也能找回 token
-MODDIR=${ASCEND_MODDIR:-/data/adb/modules/ascend}
-[ -f "$MODDIR/lib.sh" ] && . "$MODDIR/lib.sh"
+# 这条路径是每次连接的热路径，自带一份探测逻辑，不 source 外部文件：
+# 少一个依赖，就少一种「上一个文件没铺好导致通道全断」的可能。
+find_token() {
+  if [ -n "${DSH_TOKEN_FILE:-}" ]; then echo "$DSH_TOKEN_FILE"; return; fi
+  if [ -f /data/adb/modules/ascend/config.sh ]; then
+    . /data/adb/modules/ascend/config.sh 2>/dev/null
+  fi
+  if [ -n "${APP_PACKAGE:-}" ]; then
+    for base in /data/user/0 /data/data; do
+      for sub in files/runtime/rootfs files/ubuntu/rootfs files/proot/rootfs files/rootfs; do
+        f="$base/$APP_PACKAGE/$sub/root/.ascend/token"
+        if [ -s "$f" ]; then echo "$f"; return; fi
+      done
+    done
+  fi
+  # 没配包名就自动探测：已知布局 + 任意 */*/rootfs
+  for f in /data/user/0/*/files/runtime/rootfs/root/.ascend/token \
+           /data/data/*/files/runtime/rootfs/root/.ascend/token \
+           /data/user/0/*/files/*/rootfs/root/.ascend/token \
+           /data/data/*/files/*/rootfs/root/.ascend/token; do
+    if [ -s "$f" ]; then echo "$f"; return; fi
+  done
+}
 
 TOKEN_FILE=$(find_token)
 
@@ -34,7 +54,10 @@ case "$line" in
       echo "框架桥没装（/data/local/tmp/ascend-fw.dex 缺失），重新启用模块或重启手机"
       rc=127
     else
-      CLASSPATH=/data/local/tmp/ascend-fw.dex /system/bin/app_process /system/bin AscendFw $args 2>&1
+      # 参数由客户端用单引号包好，这里按 shell 规则还原成数组再原样传进去，
+      # 否则 `am broadcast "a b"` 这种带空格的参数会被切碎
+      eval "set -- $args"
+      CLASSPATH=/data/local/tmp/ascend-fw.dex /system/bin/app_process /system/bin AscendFw "$@" 2>&1
       rc=$?
     fi
     ;;

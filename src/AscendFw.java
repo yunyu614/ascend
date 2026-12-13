@@ -259,6 +259,99 @@ public class AscendFw {
     System.out.println(field(u, "id") + " " + field(u, "name"));
   }
 
+  // ---------- pm / am 兼容层 ----------
+  // 有的 ROM（HyperOS 4 实测）把系统服务的 shellCommand 事务从 AIDL 接口里裁掉了，
+  // 于是 pm / am 二进制直接 "Failed transaction"。这里把常用子命令翻译成具体 binder 调用。
+
+  static Object atms() {
+    try { return iface("activity_task", "android.app.IActivityTaskManager"); }
+    catch (Throwable t) {
+      try { return iActivityManager(); } catch (Throwable t2) { return null; }
+    }
+  }
+
+  static void need(String[] a, int n) {
+    if (a.length <= n) throw new IllegalArgumentException("参数不够");
+  }
+
+  static void pkgPath(String pkg) throws Exception {
+    Object pm = iPackageManager();
+    Object pi = call(pm, "getPackageInfo", pkg, 0L, 0);
+    System.out.println(field(field(pi, "applicationInfo"), "sourceDir"));
+  }
+
+  static void pkgEnabled(String pkg, int user, boolean enable) throws Exception {
+    Object pm = iPackageManager();
+    int state = enable ? 1 : 3; // COMPONENT_ENABLED_STATE_ENABLED / _DISABLED
+    try { call(pm, "setApplicationEnabledSetting", pkg, state, 0, user, pkg); }
+    catch (NoSuchMethodException e) { call(pm, "setApplicationEnabledSetting", pkg, state, 0); }
+    System.out.println("ok " + (enable ? "enable " : "disable ") + pkg);
+  }
+
+  static void taskList() throws Exception {
+    Object t = atms();
+    if (t == null) throw new IllegalStateException("没有 activity task 服务");
+    java.util.List<?> tasks = (java.util.List<?>) callAny(t, "getTasks", Integer.MAX_VALUE, false, false, 0);
+    for (Object task : tasks) {
+      int id = ((Number) field(task, "taskId")).intValue();
+      String pkg = "";
+      try {
+        Object cn = field(task, "topActivity");
+        if (cn == null) cn = field(task, "baseActivity");
+        if (cn != null) pkg = String.valueOf(call(cn, "getPackageName"));
+      } catch (Throwable ignored) { }
+      System.out.println(id + " " + pkg);
+    }
+  }
+
+  static void taskKill(int id) throws Exception {
+    Object t = atms();
+    if (t == null) throw new IllegalStateException("没有 activity task 服务");
+    callAny(t, "removeTask", id);
+    System.out.println("ok remove task " + id);
+  }
+
+  static void amKill(String pkg, int user) throws Exception {
+    Object am = iActivityManager();
+    callAny(am, "killBackgroundProcesses", pkg, user);
+    System.out.println("ok kill bg " + pkg);
+  }
+
+  static void pmCompat(String[] a) throws Exception {
+    if (a.length == 0) { usage(); return; }
+    String sub = a[0];
+    int user = userOf(a);
+    boolean third = Arrays.asList(a).contains("--third") || Arrays.asList(a).contains("-3");
+    if (sub.equals("list") || sub.equals("l")) { pkgList(third); return; }
+    if (sub.equals("path")) { need(a, 1); pkgPath(a[1]); return; }
+    if (sub.equals("uninstall") || sub.equals("delete")) {
+      need(a, 1); pkgUninstall(a[1], Arrays.asList(a).contains("--keep") ? 1 : 0); return;
+    }
+    if (sub.equals("clear")) { need(a, 1); pkgClear(a[1]); return; }
+    if (sub.equals("grant")) { need(a, 2); pkgPerm(a[1], a[2], true); return; }
+    if (sub.equals("revoke")) { need(a, 2); pkgPerm(a[1], a[2], false); return; }
+    if (sub.equals("enable")) { need(a, 1); pkgEnabled(a[1], user, true); return; }
+    if (sub.equals("disable")) { need(a, 1); pkgEnabled(a[1], user, false); return; }
+    if (sub.equals("dump")) { need(a, 1); pkgInfo(a[1]); return; }
+    System.out.println("框架桥没实现 pm " + sub
+        + "；可用：list packages、path、uninstall、clear、grant、revoke、enable、disable、dump");
+  }
+
+  static void amCompat(String[] a) throws Exception {
+    if (a.length == 0) { usage(); return; }
+    String sub = a[0];
+    int user = userOf(a);
+    String last = a[a.length - 1];
+    if (sub.equals("start")) { need(a, 1); appStart(last, user); return; }
+    if (sub.equals("force-stop") || sub.equals("forcestop")) { need(a, 1); appStop(last, user); return; }
+    if (sub.equals("kill")) { need(a, 1); amKill(last, user); return; }
+    if (sub.equals("broadcast")) { need(a, 1); broadcast(last, null); return; }
+    if (sub.equals("stack") || sub.equals("task")) { taskList(); return; }
+    if (sub.equals("task-kill")) { need(a, 1); taskKill(Integer.parseInt(last)); return; }
+    System.out.println("框架桥没实现 am " + sub
+        + "；可用：start、force-stop、kill、broadcast、stack list、task-kill <id>");
+  }
+
   static void probe() {
     String[][] checks = {
         {"binder", ""},
@@ -298,6 +391,14 @@ public class AscendFw {
       // 进程退出时触发 HandleUsingDestroyedMutex（libhwui CommonWorkerThread）崩溃。
       if (!"probe".equals(c)) prepareLooper();
       if (c.equals("probe")) probe();
+      else if (c.equals("pm")) pmCompat(Arrays.copyOfRange(args, 1, args.length));
+      else if (c.equals("am")) amCompat(Arrays.copyOfRange(args, 1, args.length));
+      else if (c.equals("pkg-path")) pkgPath(args[1]);
+      else if (c.equals("pkg-enable")) pkgEnabled(args[1], userOf(args), true);
+      else if (c.equals("pkg-disable")) pkgEnabled(args[1], userOf(args), false);
+      else if (c.equals("task-list")) taskList();
+      else if (c.equals("task-kill")) taskKill(Integer.parseInt(args[1]));
+      else if (c.equals("app-kill")) amKill(args[1], userOf(args));
       else if (c.equals("pkg-info")) pkgInfo(args[1]);
       else if (c.equals("pkg-list")) pkgList(Arrays.asList(args).contains("--third"));
       else if (c.equals("pkg-uninstall")) pkgUninstall(args[1], Arrays.asList(args).contains("--keep") ? 1 : 0);
@@ -329,6 +430,9 @@ public class AscendFw {
     System.out.println("  probe | pkg-info <包> | pkg-list [--third] | pkg-uninstall <包> [--keep]");
     System.out.println("  pkg-clear <包> | pkg-grant <包> <权限> | pkg-revoke <包> <权限>");
     System.out.println("  app-start <包|包/类> | app-stop <包> | app-broadcast <action> [包/类]");
-    System.out.println("  user-current");
+    System.out.println("  user-current | pkg-path <包> | pkg-enable/disable <包> [--user N]");
+    System.out.println("  task-list | task-kill <id> | app-kill <包>");
+    System.out.println("  pm <list packages|path|uninstall|clear|grant|revoke|enable|disable|dump>");
+    System.out.println("  am <start|force-stop|kill|broadcast|stack list>");
   }
 }
