@@ -14,32 +14,56 @@ log() {
   fi
 }
 
+# 容器的 rootfs 在哪儿。
+# dsh-go 换过目录布局（runtime / ubuntu / proot / 直接 files/rootfs），
+# 这里按顺序都试一遍，最后用 token 的路径反推——只要容器里跑过 ascend，
+# 就一定能找回来，不用用户手写 config.sh。
+ROOTFS_SUBS="files/runtime/rootfs files/ubuntu/rootfs files/proot/rootfs files/rootfs"
+
 find_rootfs() {
   if [ -n "${DSH_ROOT_ROOTFS:-}" ]; then echo "$DSH_ROOT_ROOTFS"; return; fi
   if [ -f "$MODDIR/config.sh" ]; then . "$MODDIR/config.sh" 2>/dev/null; fi
+  if [ -n "$_ROOTFS_CACHE" ] && [ -d "$_ROOTFS_CACHE/usr/local/bin" ]; then
+    echo "$_ROOTFS_CACHE"; return
+  fi
   if [ -n "${APP_PACKAGE:-}" ]; then
     for base in /data/user/0 /data/data; do
-      d="$base/$APP_PACKAGE/files/runtime/rootfs"
-      if [ -d "$d" ]; then echo "$d"; return; fi
+      for sub in $ROOTFS_SUBS; do
+        d="$base/$APP_PACKAGE/$sub"
+        if [ -d "$d/usr/local/bin" ]; then _ROOTFS_CACHE="$d"; echo "$d"; return; fi
+      done
     done
   fi
-  # 没配包名就自动探测第一个带 rootfs 的容器应用
-  for d in /data/user/0/*/files/runtime/rootfs; do
-    if [ -d "$d" ]; then echo "$d"; return; fi
+  # 没配包名就自动探测：先认已知布局
+  for base in /data/user/0 /data/data; do
+    for sub in $ROOTFS_SUBS; do
+      for d in "$base"/*/"$sub"; do
+        if [ -d "$d/usr/local/bin" ]; then _ROOTFS_CACHE="$d"; echo "$d"; return; fi
+      done
+    done
+  done
+  # 仍找不到：按容器里的 token 反推 rootfs 根目录
+  for f in /data/user/0/*/files/*/rootfs/root/.ascend/token \
+           /data/data/*/files/*/rootfs/root/.ascend/token; do
+    if [ -s "$f" ]; then d=${f%/root/.ascend/token}; _ROOTFS_CACHE="$d"; echo "$d"; return; fi
   done
 }
 
 find_token() {
   if [ -n "${DSH_TOKEN_FILE:-}" ]; then echo "$DSH_TOKEN_FILE"; return; fi
   if [ -f "$MODDIR/config.sh" ]; then . "$MODDIR/config.sh" 2>/dev/null; fi
+  if [ -n "${_TOKEN_CACHE:-}" ] && [ -s "$_TOKEN_CACHE" ]; then echo "$_TOKEN_CACHE"; return; fi
   if [ -n "${APP_PACKAGE:-}" ]; then
     for base in /data/user/0 /data/data; do
-      f="$base/$APP_PACKAGE/files/runtime/rootfs/root/.ascend/token"
-      if [ -s "$f" ]; then echo "$f"; return; fi
+      for sub in $ROOTFS_SUBS; do
+        f="$base/$APP_PACKAGE/$sub/root/.ascend/token"
+        if [ -s "$f" ]; then _TOKEN_CACHE="$f"; echo "$f"; return; fi
+      done
     done
   fi
-  for f in /data/user/0/*/files/runtime/rootfs/root/.ascend/token; do
-    if [ -s "$f" ]; then echo "$f"; return; fi
+  for f in /data/user/0/*/files/*/rootfs/root/.ascend/token \
+           /data/data/*/files/*/rootfs/root/.ascend/token; do
+    if [ -s "$f" ]; then _TOKEN_CACHE="$f"; echo "$f"; return; fi
   done
 }
 

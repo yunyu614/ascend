@@ -92,7 +92,7 @@ cd plugin/local-ascend
 npm pack --pack-destination ../../dist
 ```
 
-然后在 DSH Go 的插件管理界面中，导入生成的 `dist/local-ascend-1.0.3.tgz`。版本号变化时，以 `plugin/local-ascend/package.json` 和实际生成的文件名为准。
+然后在 DSH Go 的插件管理界面中，导入生成的 `dist/local-ascend-1.0.4.tgz`。版本号变化时，以 `plugin/local-ascend/package.json` 和实际生成的文件名为准。
 
 ### 3. 重启 DSH Go 引擎
 
@@ -122,6 +122,12 @@ ascend doctor
 ```sh
 # 查看通道状态
 ascend --status
+
+# 机器可读的状态（插件用它判断通道，不依赖中文文案）
+ascend --status --json
+
+# 客户端版本
+ascend --version
 
 # 检查 Root 与系统能力
 ascend doctor
@@ -216,7 +222,10 @@ Root 命令可以修改系统文件、应用数据和系统设置。执行卸载
 - **复制诊断**：复制设备信息与检查结果，便于反馈问题。
 - **桥日志**：查看最近的桥接运行日志。
 
-体检数据会短暂缓存，避免每次打开面板都重复执行完整检查。
+面板同时挂在三个位置：对话详情页的「插件」页签、全部功能页，以及聊天页输入框上方的插件胶囊
+（最后一项需要较新的 DSH Go；老版本 App 会忽略这个位置，其余入口照常）。
+
+体检数据会短暂缓存 30 秒，避免每次打开面板都重复执行完整检查；「重新体检」会清掉缓存再取一次。
 
 ## 配置
 
@@ -260,7 +269,7 @@ Root 权限意味着系统级控制能力，请妥善保管连接凭证：
 <details>
 <summary><strong>插件安装后没有显示</strong></summary>
 
-确认插件已成功安装，然后重启 DSH Go 引擎。当前插件声明的 DSH Go 兼容范围为 `>=0.2.1-rc.2 <0.3.0-0`。
+确认插件已成功安装，然后重启 DSH Go 引擎。当前插件声明的 DSH Go 兼容范围为 `>=0.2.1-rc.2 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0`，覆盖 0.2 与 0.3 两条线。
 </details>
 
 <details>
@@ -279,7 +288,7 @@ Root 权限意味着系统级控制能力，请妥善保管连接凭证：
 
 - Android 12 及以上。
 - KernelSU 或 Magisk。
-- DSH Go 插件兼容范围：`>=0.2.1-rc.2 <0.3.0-0`。
+- DSH Go 插件兼容范围：`>=0.2.1-rc.2 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0`。
 - 仓库当前记录的实测环境：Android 17 / HyperOS 4（Redmi）。
 
 不同厂商 ROM 对系统服务、SELinux 和命令行接口的限制不同，具体能力以设备上的 `ascend doctor` 结果为准。

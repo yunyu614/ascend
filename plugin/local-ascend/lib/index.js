@@ -3,9 +3,10 @@
 // 这个插件本身不持有任何特权：它只是调用容器里的 ascend 客户端，
 // 把 KernelSU 模块 ascend 的状态和设备信息画到手机界面上。
 //
-// 两条纪律：
+// 三条纪律：
 //   1. 客户端路径每次现查，不在加载时定死（模块可能在插件之后才铺好客户端）
 //   2. 点按一律先回 pending，慢活放到 result 里跑（App 只等 3 秒）
+//   3. 桥的存活只看退出码与结构化输出，不认中文文案（文案会改、也会被本地化）
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -39,15 +40,38 @@ let last = null
 function exec(args, timeout = 30_000) {
   return new Promise((resolve) => {
     const bin = cli()
-    if (!bin) return resolve({ ok: false, out: '', err: '没找到 ascend 客户端', missing: true })
+    if (!bin) return resolve({ ok: false, out: '', err: '没找到 ascend 客户端', missing: true, code: null })
     execFile(bin, args, { timeout, maxBuffer: 1 << 20 }, (err, stdout, stderr) => {
-      resolve({ ok: !err, out: String(stdout || ''), err: String(stderr || ''), missing: false })
+      resolve({
+        ok: !err,
+        out: String(stdout || ''),
+        err: String(stderr || ''),
+        missing: false,
+        code: err && typeof err.code === 'number' ? err.code : (err ? 1 : 0),
+      })
     })
   })
 }
 
 const zh = (locale) => !String(locale || '').startsWith('en')
 const L = (locale, cn, en) => (zh(locale) ? cn : en)
+
+const lastLine = (text) => String(text || '').trim().split('\n').filter(Boolean).pop() || ''
+
+// 桥状态：新版客户端给了 --status --json，老版只会输出中文。
+// 先认 JSON，再退回退出码 + 关键词，两种客户端都能用。
+async function probe(timeout = 8_000) {
+  const r = await exec(['--status', '--json'], timeout)
+  const raw = (r.out || '').trim()
+  if (raw.startsWith('{')) {
+    try {
+      const o = JSON.parse(raw)
+      return { up: o.ok === true, port: o.port ?? null, missing: false, why: String(o.error || '') }
+    } catch { /* 落到文本判断 */ }
+  }
+  const up = r.ok && /桥正常|bridge\s*(up|ok)/i.test(raw)
+  return { up, port: null, missing: r.missing, why: up ? '' : (lastLine(r.err || raw) || '') }
+}
 
 // 一条命令把设备信息取回来，比来回连十次省事
 // 容器里没有 /data，取不到时退回根分区，别让整行消失
@@ -71,34 +95,45 @@ function parseInfo(text) {
   return map
 }
 
-async function gather(locale) {
-  const status = await exec(['--status'], 8_000)
-  const alive = status.ok && status.out.includes('桥正常')
+// doctor --json 理论上是一行 JSON；输出被日志污染时，取最后一段像样的花括号
+function parseDoctor(text) {
+  const raw = String(text || '').trim()
+  const oneLine = raw.split('\n').find((l) => l.trim().startsWith('{'))
+  const candidates = [oneLine, raw.slice(raw.indexOf('{')).trim()].filter(Boolean)
+  for (const c of candidates) {
+    try {
+      const o = JSON.parse(c)
+      if (o && Array.isArray(o.checks)) return o
+    } catch { /* 试下一个 */ }
+  }
+  return null
+}
 
-  if (!alive) {
-    const why = (status.err || '').trim().split('\n').filter(Boolean).pop() || ''
+async function gather(locale) {
+  const p = await probe()
+
+  if (!p.up) {
     return {
       alive: false,
-      note: !cli()
+      note: p.missing
         ? L(locale, '容器里没有 ascend，先装模块', 'ascend not found in this container')
-        : (why || L(locale, '桥没在跑：KernelSU 模块页点「操作」，或重启手机', 'Bridge is down: tap Action in KernelSU or reboot')),
+        : (p.why || L(locale, '桥没在跑：KernelSU 模块页点「操作」，或重启手机', 'Bridge is down: tap Action in KernelSU or reboot')),
       rows: [],
       info: {},
       score: '—',
       ok: 0,
       warn: 0,
       total: 0,
+      port: p.port,
     }
   }
 
   const [rawInfo, doc] = await Promise.all([
     exec([INFO_SCRIPT], 20_000),
-    exec(['doctor', '--json'], 50_000),
+    exec(['doctor', '--json'], 45_000),
   ])
 
-  let parsed = { checks: [], ok: 0, total: 0, warn: 0 }
-  const line = doc.out.trim().split('\n').find((l) => l.startsWith('{'))
-  if (line) { try { parsed = JSON.parse(line) } catch { /* 保持默认 */ } }
+  const parsed = parseDoctor(doc.out) || { checks: [], ok: 0, total: 0, warn: 0 }
 
   return {
     alive: true,
@@ -115,10 +150,11 @@ async function gather(locale) {
       trailing: c.ok ? L(locale, '通过', 'ok') : (c.level === 'warn' ? L(locale, '受限', 'limited') : L(locale, '异常', 'fail')),
     })),
     info: parseInfo(rawInfo.out),
-    score: `${parsed.ok}/${parsed.total}`,
+    score: `${parsed.ok || 0}/${parsed.total || 0}`,
     ok: parsed.ok || 0,
     warn: parsed.warn || 0,
     total: parsed.total || 0,
+    port: p.port,
   }
 }
 
@@ -134,6 +170,7 @@ async function cachedGather(locale, force = false) {
 function diagText(g) {
   const lines = [
     `status: ${g.alive ? 'up' : 'down'}`,
+    `port: ${g.port ?? '—'}`,
     `score: ${g.score}`,
     `cli: ${cli() || 'not found'}`,
     ...Object.entries(g.info || {}).map(([k, v]) => `${k}: ${v}`),
@@ -159,16 +196,22 @@ export function apply(ctx) {
     ctx.dshGo.strip('link', (scope, emit, caps) => {
       const locale = caps?.locale
       let stop = false
+      let running = false
       const tick = async () => {
-        const r = await exec(['--status'], 8_000)
-        if (stop) return
-        const up = r.ok && r.out.includes('桥正常')
-        emit({
-          text: up
-            ? L(locale, 'root ● 通道正常', 'root ● up')
-            : L(locale, 'root ○ 通道断开', 'root ○ down'),
-          tone: up ? 'good' : 'warn',
-        })
+        if (running) return            // 上一轮还没回来就别叠加
+        running = true
+        try {
+          const p = await probe()
+          if (stop) return
+          emit({
+            text: p.up
+              ? L(locale, 'root ● 通道正常', 'root ● up')
+              : L(locale, 'root ○ 通道断开', 'root ○ down'),
+            tone: p.up ? 'good' : 'warn',
+          })
+        } finally {
+          running = false
+        }
       }
       tick()
       const timer = setInterval(tick, 60_000)
@@ -206,7 +249,13 @@ export function apply(ctx) {
       // 面板数据是推送，不受点按 3 秒限制；慢活放这里跑来
       data: async (scope, emit, caps) => {
         const locale = caps?.locale
-        const g = await cachedGather(locale)
+        let g
+        try {
+          g = await cachedGather(locale)
+        } catch (e) {
+          emit({ state: '—', stateTone: 'warn', score: '—', note: String(e?.message || e), noteTone: 'warn', rows: [] })
+          return () => {}
+        }
         emit({
           state: g.alive ? L(locale, '正常', 'up') : L(locale, '断开', 'down'),
           stateTone: g.alive ? 'good' : 'bad',
@@ -215,7 +264,7 @@ export function apply(ctx) {
           infoRows: infoItems(g.info, locale),
           note: g.note,
           noteTone: g.alive ? (g.warn ? 'warn' : 'good') : 'bad',
-          rows: g.rows.slice(0, 12),
+          rows: (g.rows || []).slice(0, 12),
         })
         return () => {}
       },

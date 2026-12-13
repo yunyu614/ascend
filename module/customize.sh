@@ -5,7 +5,8 @@ PROPFILE=false
 POSTFSDATA=false
 LATESTARTSERVICE=true
 
-ui_print "- Ascend v1.0.3"
+VER=$(grep '^version=' "$MODPATH/module.prop" 2>/dev/null | cut -d= -f2)
+ui_print "- Ascend v${VER:-?}"
 ui_print "- root 命令 + 框架桥 + SELinux 域切换"
 
 set_perm_recursive "$MODPATH" 0 0 0755 0644

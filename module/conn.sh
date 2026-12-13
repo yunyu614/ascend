@@ -8,23 +8,9 @@
 export PATH=/system/bin:/system/xbin:/product/bin:/vendor/bin
 cd / 2>/dev/null || cd /data/local/tmp 2>/dev/null
 
-find_token() {
-  if [ -n "${DSH_TOKEN_FILE:-}" ]; then echo "$DSH_TOKEN_FILE"; return; fi
-  if [ -f /data/adb/modules/ascend/config.sh ]; then
-    . /data/adb/modules/ascend/config.sh 2>/dev/null
-  fi
-  if [ -n "${APP_PACKAGE:-}" ]; then
-    for base in /data/user/0 /data/data; do
-      f="$base/$APP_PACKAGE/files/runtime/rootfs/root/.ascend/token"
-      if [ -s "$f" ]; then echo "$f"; return; fi
-    done
-  fi
-  # 没配包名就自动探测：任意容器 rootfs 里的 token
-  for f in /data/user/0/*/files/runtime/rootfs/root/.ascend/token \
-           /data/data/*/files/runtime/rootfs/root/.ascend/token; do
-    if [ -s "$f" ]; then echo "$f"; return; fi
-  done
-}
+# 与模块其它脚本共用同一套探测逻辑：rootfs 布局换了、包名没配，也能找回 token
+MODDIR=${ASCEND_MODDIR:-/data/adb/modules/ascend}
+[ -f "$MODDIR/lib.sh" ] && . "$MODDIR/lib.sh"
 
 TOKEN_FILE=$(find_token)
 

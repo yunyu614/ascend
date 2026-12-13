@@ -36,11 +36,15 @@ cp -f "$M/bin/ascend-fw.dex" /data/local/tmp/ascend-fw.dex
 chmod 644 /data/local/tmp/ascend-fw.dex
 
 echo "== 铺容器客户端 =="
-for d in /data/user/0/*/files/runtime/rootfs /data/data/*/files/runtime/rootfs; do
-  [ -d "$d/usr/local/bin" ] || continue
-  cp -f "$M/ascend" "$d/usr/local/bin/ascend" && chmod 755 "$d/usr/local/bin/ascend"
-  echo "  -> $d/usr/local/bin/ascend"
-done
+MODDIR="$M"
+. "$M/lib.sh"
+ROOTFS=$(find_rootfs)
+if [ -n "$ROOTFS" ]; then
+  cp -f "$M/ascend" "$ROOTFS/usr/local/bin/ascend" && chmod 755 "$ROOTFS/usr/local/bin/ascend"
+  echo "  -> $ROOTFS/usr/local/bin/ascend"
+else
+  echo "  还没找到容器 rootfs，先跳过；client-watch 起来后会自己补上" >&2
+fi
 
 echo "== 重启守护 =="
 pkill -f 'ascend/[b]ridge.sh' 2>/dev/null || true

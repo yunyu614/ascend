@@ -8,7 +8,8 @@ cd / 2>/dev/null
 MODDIR=${0%/*}
 . "$MODDIR/lib.sh"
 
-log "boot start (v2.1)"
+VER=$(grep '^version=' "$MODDIR/module.prop" 2>/dev/null | cut -d= -f2)
+log "boot start (v${VER:-?})"
 
 pkill -f 'ascend/[w]atch.sh' 2>/dev/null
 pkill -f 'ascend/[b]ridge.sh' 2>/dev/null
