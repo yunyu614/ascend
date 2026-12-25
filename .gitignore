@@ -10,3 +10,5 @@ config.sh
 .DS_Store
 __pycache__/
 *.pyc
+# 构建产物走 GitHub Release，不再入库
+dist/
